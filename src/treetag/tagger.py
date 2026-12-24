@@ -599,23 +599,24 @@ def TreeTag(
     labels = pd.Series(index=adata.obs_names, dtype=object)
     n_obs = adata.n_obs
     winner_score = np.full(n_obs, np.nan, dtype=np.float32)
-    created_cols = set()
+    # Score columns live as our own numpy arrays and are assigned to obs whole.
+    # Writing through adata.obs[col].values fails under pandas copy-on-write
+    # (the default from pandas 3): .values is a read-only view there.
+    score_arrays = {}
 
     def _save_split_scores(score_names, row_idx, S):
         """Persist per-child scores, even if no cells were assigned there."""
         if not save_scores or not score_names:
             return
         for j, col in enumerate(score_names):
-            if col not in created_cols:
+            arr = score_arrays.get(col)
+            if arr is None:
                 # Preallocate column for *all* cells with NaN (instead of zeros)
-                adata.obs[col] = np.full(n_obs, np.nan, dtype=np.float32)
-                created_cols.add(col)
-            # If S has this column, write scores for the relevant rows
-            if j < S.shape[1]:
-                adata.obs[col].values[row_idx] = S[:, j]
-            else:
-                # No scores computed for this child at this split → leave as NaN
-                adata.obs[col].values[row_idx] = np.nan
+                arr = score_arrays[col] = np.full(n_obs, np.nan, dtype=np.float32)
+            # If S has this column, write scores for the relevant rows;
+            # otherwise no scores were computed for this child here → NaN
+            arr[row_idx] = S[:, j] if j < S.shape[1] else np.nan
+            adata.obs[col] = arr
 
     def _walk(node, row_idx):
         kids = _children(node)
